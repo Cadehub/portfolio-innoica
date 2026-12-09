@@ -1167,9 +1167,12 @@ body,
     display: none !important;
   }
   .stack-header {
-    flex-direction: row;
-    align-items: flex-end;
-    justify-content: space-between;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .stack-cat-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
   .stack-stage-grid {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
@@ -1178,10 +1181,18 @@ body,
     gap: 22px;
   }
   .stack-constellation {
-    min-height: 380px;
+    min-height: 360px;
   }
   .stack-detail-card {
     align-self: center;
+  }
+}
+
+@media (min-width: 1380px) {
+  .stack-header {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
   }
 }
 
