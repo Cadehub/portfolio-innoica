@@ -86,26 +86,15 @@ export async function trackEvent(eventType: AnalyticsEventType, target = ''): Pr
     const visitorId = getVisitorId();
     const source = getTrafficSource();
 
-    // Ensure session exists (append-only insert, ignore if already created)
-    await supabase
-      .from('visitor_sessions')
-      .upsert(
-        {
-          session_id: sessionId,
-          visitor_id: visitorId,
-          source,
-          referrer: (document.referrer || '').slice(0, 255),
-          device_type: getDeviceType()
-        },
-        { onConflict: 'session_id', ignoreDuplicates: true }
-      );
-
-    await supabase.from('analytics_events').insert({
-      session_id: sessionId,
-      visitor_id: visitorId,
-      event_type: eventType,
-      target: String(target || '').slice(0, 120),
-      source
+    // Ensure session exists & record event via secure RPC
+    await supabase.rpc('track_portfolio_event', {
+      p_session_id: sessionId,
+      p_visitor_id: visitorId,
+      p_event_type: eventType,
+      p_target: String(target || '').slice(0, 120),
+      p_source: source,
+      p_referrer: (document.referrer || '').slice(0, 255),
+      p_device_type: getDeviceType()
     });
   } catch {
     // Never disrupt UX on analytics error
