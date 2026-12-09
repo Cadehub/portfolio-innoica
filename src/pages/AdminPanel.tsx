@@ -16,9 +16,46 @@ import {
   Upload,
   ArrowLeft
 } from 'lucide-react';
-import type { AchievementItem, AnalyticsSummary, MediaItem, Project, SiteSettings } from '../types';
+import { supabase } from '../lib/supabase';
+import type { AnalyticsSummary, SiteSettings } from '../types';
 
 type AdminTab = 'dashboard' | 'projects' | 'achievements' | 'media' | 'settings';
+
+interface SbProject {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  short_description: string;
+  skills: string[];
+  live_url: string;
+  embeddable: boolean;
+  blocked_reason: string;
+  featured: boolean;
+  display_order: number;
+  status: 'draft' | 'published' | 'archived';
+}
+
+interface SbAchievement {
+  id: string;
+  title: string;
+  description: string;
+  sector: string;
+  category: string;
+  verified_results: string;
+  date_label: string;
+  media_urls: string[];
+  external_links: { label: string; url: string }[];
+  status: 'draft' | 'published' | 'archived';
+  display_order: number;
+}
+
+interface SbStorageFile {
+  bucket: string;
+  name: string;
+  url: string;
+  kind: 'image' | 'video';
+}
 
 const SECTORS = [
   'Développement web',
@@ -27,37 +64,45 @@ const SECTORS = [
   'Création de contenu'
 ];
 
+const BUCKETS = [
+  'project-media',
+  'achievements-media',
+  'journal-media',
+  'experiments-media'
+];
+
 export const AdminPanel: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+  const [email, setEmail] = useState('biteckdebongethancade@gmail.com');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
 
   const [tab, setTab] = useState<AdminTab>('dashboard');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [achievements, setAchievements] = useState<AchievementItem[]>([]);
-  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [projects, setProjects] = useState<SbProject[]>([]);
+  const [achievements, setAchievements] = useState<SbAchievement[]>([]);
+  const [media, setMedia] = useState<SbStorageFile[]>([]);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Project form state
-  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
+  // Project form
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projForm, setProjForm] = useState({
     title: '',
     category: '',
     short_description: '',
     skillsText: '',
-    url: '',
+    live_url: '',
     embeddable: true,
     blocked_reason: '',
     featured: false,
-    published: true,
+    status: 'published' as 'draft' | 'published' | 'archived',
     display_order: 1
   });
 
-  // Achievement form state
-  const [editingAchId, setEditingAchId] = useState<number | null>(null);
+  // Achievement form
+  const [editingAchId, setEditingAchId] = useState<string | null>(null);
   const [achForm, setAchForm] = useState({
     title: '',
     description: '',
@@ -65,14 +110,13 @@ export const AdminPanel: React.FC = () => {
     category: '',
     verified_results: '',
     date_label: '',
-    status: 'published' as 'published' | 'draft',
-    media_ids: [] as number[],
+    status: 'published' as 'draft' | 'published' | 'archived',
+    media_urls: [] as string[],
     externalLinksText: ''
   });
 
-  // Media upload state
-  const [mediaCategory, setMediaCategory] = useState('general');
-  const [mediaFilter, setMediaFilter] = useState('all');
+  // Media upload
+  const [selectedBucket, setSelectedBucket] = useState('project-media');
   const [uploading, setUploading] = useState(false);
 
   const notify = (msg: string) => {
@@ -81,41 +125,134 @@ export const AdminPanel: React.FC = () => {
   };
 
   const loadAllAdminData = useCallback(async () => {
-    const [anRes, prRes, acRes, meRes, seRes] = await Promise.all([
-      fetch('/api/admin/analytics'),
-      fetch('/api/admin/projects'),
-      fetch('/api/admin/achievements'),
-      fetch('/api/admin/media'),
-      fetch('/api/admin/settings')
+    const [projRes, achRes, setRes, sessRes, evRes] = await Promise.all([
+      supabase.from('projects').select('*').order('display_order', { ascending: true }),
+      supabase.from('achievements').select('*').eq('kind', 'work').order('display_order', { ascending: true }),
+      supabase.from('site_settings').select('key, value'),
+      supabase.from('visitor_sessions').select('session_id, visitor_id, source, started_at').order('started_at', { ascending: false }).limit(2000),
+      supabase.from('analytics_events').select('event_type, target, created_at').order('created_at', { ascending: false }).limit(5000)
     ]);
-    if (anRes.ok) setAnalytics(await anRes.json());
-    if (prRes.ok) setProjects(await prRes.json());
-    if (acRes.ok) setAchievements(await acRes.json());
-    if (meRes.ok) setMedia(await meRes.json());
-    if (seRes.ok) setSettings(await seRes.json());
+
+    if (projRes.data) setProjects(projRes.data as SbProject[]);
+    if (achRes.data) setAchievements(achRes.data as SbAchievement[]);
+
+    if (setRes.data) {
+      const map: Record<string, unknown> = {};
+      for (const r of setRes.data) map[r.key] = r.value;
+      setSettings({
+        profile: map.profile as SiteSettings['profile'],
+        socials: (map.socials as SiteSettings['socials']) || [],
+        scenes: map.scenes as SiteSettings['scenes'],
+        domains: []
+      });
+    }
+
+    // Aggregate real analytics from Supabase
+    const sessions = sessRes.data || [];
+    const events = evRes.data || [];
+    const now = Date.now();
+    const ms7d = 7 * 86400000;
+    const ms30d = 30 * 86400000;
+
+    const uniqueSet = new Set(sessions.map((s) => s.visitor_id));
+    const visits7d = sessions.filter((s) => now - new Date(s.started_at).getTime() <= ms7d).length;
+    const visits30d = sessions.filter((s) => now - new Date(s.started_at).getTime() <= ms30d).length;
+    const whatsappClicks = events.filter((e) => e.event_type === 'whatsapp_click').length;
+
+    const dailyMap = new Map<string, { visits: number; visitors: Set<string> }>();
+    for (const s of sessions) {
+      const day = s.started_at.slice(0, 10);
+      if (!dailyMap.has(day)) dailyMap.set(day, { visits: 0, visitors: new Set() });
+      const entry = dailyMap.get(day)!;
+      entry.visits += 1;
+      entry.visitors.add(s.visitor_id);
+    }
+    const dailyTraffic = Array.from(dailyMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-14)
+      .map(([day, val]) => ({ day, visits: val.visits, unique_visitors: val.visitors.size }));
+
+    const sourceMap = new Map<string, number>();
+    for (const s of sessions) sourceMap.set(s.source, (sourceMap.get(s.source) || 0) + 1);
+    const topSources = Array.from(sourceMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([source, visits]) => ({ source, visits }));
+
+    const projMap = new Map<string, number>();
+    for (const e of events) {
+      if (e.event_type === 'project_view' && e.target) {
+        projMap.set(e.target, (projMap.get(e.target) || 0) + 1);
+      }
+    }
+    const topProjects = Array.from(projMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([project, views]) => ({ project, views }));
+
+    setAnalytics({
+      totalVisits: sessions.length,
+      uniqueVisitors: uniqueSet.size,
+      visits7d,
+      visits30d,
+      whatsappClicks,
+      dailyTraffic,
+      topSources,
+      topProjects,
+      sceneViews: []
+    });
+
+    // Load storage files across all 4 buckets
+    const allFiles: SbStorageFile[] = [];
+    for (const bucket of BUCKETS) {
+      const { data: list } = await supabase.storage.from(bucket).list('', { limit: 100 });
+      for (const f of list || []) {
+        if (!f.name || f.name === '.emptyFolderPlaceholder') continue;
+        const { data: pub } = supabase.storage.from(bucket).getPublicUrl(f.name);
+        allFiles.push({
+          bucket,
+          name: f.name,
+          url: pub.publicUrl,
+          kind: f.name.match(/\.(mp4|webm|mov)$/i) ? 'video' : 'image'
+        });
+      }
+    }
+    setMedia(allFiles);
   }, []);
 
   useEffect(() => {
-    fetch('/api/auth/session')
-      .then((r) => r.json())
-      .then((d) => {
-        setAuthenticated(Boolean(d.authenticated));
-        if (d.authenticated) loadAllAdminData();
-      })
-      .finally(() => setAuthLoading(false));
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (data.session) {
+        const { data: adminRow } = await supabase
+          .from('admin_profiles')
+          .select('id, is_active')
+          .eq('id', data.session.user.id)
+          .single();
+        if (adminRow?.is_active) {
+          setAuthenticated(true);
+          loadAllAdminData();
+        }
+      }
+      setAuthLoading(false);
+    });
   }, [loadAllAdminData]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      setAuthError(err.error || 'Connexion refusée.');
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error || !data.user) {
+      setAuthError('Identifiants administrateur invalides.');
+      return;
+    }
+    const { data: adminRow } = await supabase
+      .from('admin_profiles')
+      .select('id, is_active')
+      .eq('id', data.user.id)
+      .single();
+    if (!adminRow?.is_active) {
+      await supabase.auth.signOut();
+      setAuthError('Accès refusé : compte non autorisé.');
       return;
     }
     setAuthenticated(true);
@@ -124,7 +261,7 @@ export const AdminPanel: React.FC = () => {
   };
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await supabase.auth.signOut();
     setAuthenticated(false);
   };
 
@@ -136,55 +273,61 @@ export const AdminPanel: React.FC = () => {
       category: '',
       short_description: '',
       skillsText: '',
-      url: '',
+      live_url: '',
       embeddable: true,
       blocked_reason: '',
       featured: false,
-      published: true,
+      status: 'published',
       display_order: projects.length + 1
     });
   };
 
   const handleSaveProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    const skills = projForm.skillsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const baseSlug = projForm.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
+
+    if (projForm.featured) {
+      await supabase.from('projects').update({ featured: false }).neq('id', editingProjectId || '00000000-0000-0000-0000-000000000000');
+    }
+
     const payload = {
-      title: projForm.title,
-      category: projForm.category,
-      short_description: projForm.short_description,
-      skills: projForm.skillsText.split(',').map((s) => s.trim()).filter(Boolean),
-      url: projForm.url,
+      title: projForm.title.trim(),
+      category: projForm.category.trim(),
+      short_description: projForm.short_description.trim(),
+      skills,
+      live_url: projForm.live_url.trim(),
       embeddable: projForm.embeddable,
-      blocked_reason: projForm.blocked_reason,
+      blocked_reason: projForm.blocked_reason.trim(),
       featured: projForm.featured,
-      published: projForm.published,
+      status: projForm.status,
       display_order: Number(projForm.display_order) || 0
     };
 
-    const url = editingProjectId ? `/api/admin/projects/${editingProjectId}` : '/api/admin/projects';
-    const method = editingProjectId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      notify(editingProjectId ? 'Projet mis à jour.' : 'Projet ajouté.');
-      resetProjectForm();
-      loadAllAdminData();
+    if (editingProjectId) {
+      await supabase.from('projects').update(payload).eq('id', editingProjectId);
+      notify('Projet mis à jour dans Supabase.');
+    } else {
+      await supabase.from('projects').insert({ ...payload, slug: `${baseSlug}-${Date.now().toString(36)}` });
+      notify('Projet ajouté dans Supabase.');
     }
-  };
-
-  const handleToggleProjectFlag = async (p: Project, field: 'published' | 'featured' | 'embeddable') => {
-    await fetch(`/api/admin/projects/${p.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [field]: !p[field] })
-    });
+    resetProjectForm();
     loadAllAdminData();
   };
 
-  const handleDeleteProject = async (id: number) => {
-    await fetch(`/api/admin/projects/${id}`, { method: 'DELETE' });
+  const handleToggleProjectFlag = async (p: SbProject, field: 'featured' | 'status') => {
+    if (field === 'featured') {
+      await supabase.from('projects').update({ featured: false }).neq('id', p.id);
+      await supabase.from('projects').update({ featured: !p.featured }).eq('id', p.id);
+    } else {
+      const nextStatus = p.status === 'published' ? 'draft' : 'published';
+      await supabase.from('projects').update({ status: nextStatus }).eq('id', p.id);
+    }
+    loadAllAdminData();
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    await supabase.from('projects').delete().eq('id', id);
     notify('Projet supprimé.');
     loadAllAdminData();
   };
@@ -200,7 +343,7 @@ export const AdminPanel: React.FC = () => {
       verified_results: '',
       date_label: '',
       status: 'published',
-      media_ids: [],
+      media_urls: [],
       externalLinksText: ''
     });
   };
@@ -217,50 +360,46 @@ export const AdminPanel: React.FC = () => {
       });
 
     const payload = {
-      title: achForm.title,
-      description: achForm.description,
+      kind: 'work',
+      title: achForm.title.trim(),
+      description: achForm.description.trim(),
       sector: achForm.sector,
-      category: achForm.category,
-      verified_results: achForm.verified_results,
-      date_label: achForm.date_label,
+      category: achForm.category.trim(),
+      verified_results: achForm.verified_results.trim(),
+      date_label: achForm.date_label.trim(),
       status: achForm.status,
-      media_ids: achForm.media_ids,
+      media_urls: achForm.media_urls,
       external_links
     };
 
-    const url = editingAchId ? `/api/admin/achievements/${editingAchId}` : '/api/admin/achievements';
-    const method = editingAchId ? 'PUT' : 'POST';
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      notify(editingAchId ? 'Réalisation mise à jour.' : 'Réalisation ajoutée.');
-      resetAchForm();
-      loadAllAdminData();
+    if (editingAchId) {
+      await supabase.from('achievements').update(payload).eq('id', editingAchId);
+      notify('Réalisation mise à jour.');
+    } else {
+      await supabase.from('achievements').insert(payload);
+      notify('Réalisation publiée.');
     }
+    resetAchForm();
+    loadAllAdminData();
   };
 
-  const handleDeleteAchievement = async (id: number) => {
-    await fetch(`/api/admin/achievements/${id}`, { method: 'DELETE' });
+  const handleDeleteAchievement = async (id: string) => {
+    await supabase.from('achievements').delete().eq('id', id);
     notify('Réalisation supprimée.');
     loadAllAdminData();
   };
 
-  // Media Upload
+  // Media Upload to Supabase Storage
   const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
       for (const file of Array.from(files)) {
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('category', mediaCategory);
-        await fetch('/api/admin/media', { method: 'POST', body: fd });
+        const cleanName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        await supabase.storage.from(selectedBucket).upload(cleanName, file, { upsert: false });
       }
-      notify('Média(s) importé(s) et optimisé(s).');
+      notify('Média(s) importé(s) dans Supabase Storage.');
       loadAllAdminData();
     } finally {
       setUploading(false);
@@ -268,9 +407,9 @@ export const AdminPanel: React.FC = () => {
     }
   };
 
-  const handleDeleteMedia = async (id: number) => {
-    await fetch(`/api/admin/media/${id}`, { method: 'DELETE' });
-    notify('Média supprimé.');
+  const handleDeleteMedia = async (item: SbStorageFile) => {
+    await supabase.storage.from(item.bucket).remove([item.name]);
+    notify('Fichier supprimé.');
     loadAllAdminData();
   };
 
@@ -278,21 +417,19 @@ export const AdminPanel: React.FC = () => {
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
-    const res = await fetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings)
-    });
-    if (res.ok) {
-      notify('Contenu du site mis à jour.');
-      loadAllAdminData();
-    }
+    await supabase.from('site_settings').upsert([
+      { key: 'profile', value: settings.profile },
+      { key: 'socials', value: settings.socials },
+      { key: 'scenes', value: settings.scenes }
+    ]);
+    notify('Paramètres enregistrés dans Supabase.');
+    loadAllAdminData();
   };
 
   if (authLoading) {
     return (
       <div className="admin-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <span>Chargement du back-office...</span>
+        <span>Connexion à Supabase...</span>
       </div>
     );
   }
@@ -300,21 +437,30 @@ export const AdminPanel: React.FC = () => {
   if (!authenticated) {
     return (
       <div className="admin-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-        <form onSubmit={handleLogin} className="admin-card" style={{ width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <form onSubmit={handleLogin} className="admin-card" style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ width: 38, height: 38, borderRadius: 10, background: 'var(--olive)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Lock size={18} />
             </div>
             <div>
               <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.2rem' }}>Back-Office Privé</h1>
-              <div style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>BITECK DE BONG ETHAN CADE</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>Supabase Auth • BITECK DE BONG ETHAN CADE</div>
             </div>
           </div>
 
           <input
+            type="email"
+            className="admin-input"
+            placeholder="Email administrateur"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+
+          <input
             type="password"
             className="admin-input"
-            placeholder="Mot de passe administrateur"
+            placeholder="Mot de passe"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -338,7 +484,6 @@ export const AdminPanel: React.FC = () => {
 
   return (
     <div className="admin-shell" style={{ paddingBottom: 60 }}>
-      {/* Top Bar */}
       <header style={{ background: '#fff', borderBottom: '1px solid var(--hairline)', padding: '14px clamp(16px, 4vw, 48px)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <a href="/" className="hud-pill" style={{ height: 34 }}>
@@ -346,7 +491,7 @@ export const AdminPanel: React.FC = () => {
             <span>Voir le site</span>
           </a>
           <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
-            Studio Admin — Ethan Cade
+            Studio Admin — Supabase
           </h1>
         </div>
 
@@ -363,7 +508,6 @@ export const AdminPanel: React.FC = () => {
         </div>
       </header>
 
-      {/* Navigation Tabs */}
       <nav className="admin-nav-tabs">
         {[
           { id: 'dashboard' as AdminTab, label: 'Dashboard Analytics', icon: <BarChart3 size={15} /> },
@@ -387,7 +531,8 @@ export const AdminPanel: React.FC = () => {
               color: tab === item.id ? '#ffffff' : 'var(--ink)',
               fontSize: 13,
               fontWeight: 600,
-              cursor: 'pointer'
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
             }}
           >
             {item.icon}
@@ -396,12 +541,10 @@ export const AdminPanel: React.FC = () => {
         ))}
       </nav>
 
-      {/* Main Content */}
       <main style={{ padding: '24px clamp(16px, 4vw, 48px)', maxWidth: 1360, margin: '0 auto' }}>
-        {/* 1. DASHBOARD ANALYTICS */}
         {tab === 'dashboard' && analytics && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))', gap: 14 }}>
               {[
                 { label: 'Visites totales (sessions)', value: analytics.totalVisits },
                 { label: 'Visiteurs uniques estimés', value: analytics.uniqueVisitors },
@@ -424,12 +567,12 @@ export const AdminPanel: React.FC = () => {
               </h2>
               {analytics.dailyTraffic.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-subtle)' }}>
-                  Aucune donnée de visite enregistrée pour le moment. Les visites publiques apparaîtront ici en temps réel.
+                  Aucune donnée enregistrée pour l’instant.
                 </p>
               ) : (
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 150, paddingTop: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 150, paddingTop: 10, overflowX: 'auto' }}>
                   {analytics.dailyTraffic.map((d) => (
-                    <div key={d.day} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, height: '100%', justifyContent: 'flex-end' }}>
+                    <div key={d.day} style={{ flex: 1, minWidth: 34, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, height: '100%', justifyContent: 'flex-end' }}>
                       <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>{d.visits}</span>
                       <div
                         style={{
@@ -449,7 +592,7 @@ export const AdminPanel: React.FC = () => {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+            <div className="admin-grid-2">
               <div className="admin-card">
                 <h3 style={{ margin: '0 0 12px', fontSize: '1rem', fontFamily: 'var(--font-display)' }}>Sources principales</h3>
                 {analytics.topSources.length === 0 ? (
@@ -481,19 +624,24 @@ export const AdminPanel: React.FC = () => {
           </div>
         )}
 
-        {/* 2. PROJECTS MANAGER */}
         {tab === 'projects' && (
           <div className="admin-split">
             <form onSubmit={handleSaveProject} className="admin-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.1rem' }}>
                 {editingProjectId ? 'Modifier le projet' : 'Ajouter un projet'}
               </h2>
-              <input className="admin-input" placeholder="Titre (ex: INNOICA)" value={projForm.title} onChange={(e) => setProjForm({ ...projForm, title: e.target.value })} required />
+              <input className="admin-input" placeholder="Titre" value={projForm.title} onChange={(e) => setProjForm({ ...projForm, title: e.target.value })} required />
               <input className="admin-input" placeholder="Catégorie" value={projForm.category} onChange={(e) => setProjForm({ ...projForm, category: e.target.value })} required />
-              <input className="admin-input" placeholder="URL (https://...)" value={projForm.url} onChange={(e) => setProjForm({ ...projForm, url: e.target.value })} required />
+              <input className="admin-input" placeholder="URL (https://...)" value={projForm.live_url} onChange={(e) => setProjForm({ ...projForm, live_url: e.target.value })} required />
               <textarea className="admin-textarea" rows={3} placeholder="Description courte" value={projForm.short_description} onChange={(e) => setProjForm({ ...projForm, short_description: e.target.value })} required />
               <input className="admin-input" placeholder="Compétences (séparées par des virgules)" value={projForm.skillsText} onChange={(e) => setProjForm({ ...projForm, skillsText: e.target.value })} />
-              <input className="admin-input" type="number" placeholder="Ordre d'affichage" value={projForm.display_order} onChange={(e) => setProjForm({ ...projForm, display_order: Number(e.target.value) })} />
+              <input className="admin-input" type="number" placeholder="Ordre" value={projForm.display_order} onChange={(e) => setProjForm({ ...projForm, display_order: Number(e.target.value) })} />
+
+              <select className="admin-select" value={projForm.status} onChange={(e) => setProjForm({ ...projForm, status: e.target.value as 'draft' | 'published' | 'archived' })}>
+                <option value="published">Publié</option>
+                <option value="draft">Brouillon</option>
+                <option value="archived">Archivé</option>
+              </select>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
                 <input type="checkbox" checked={projForm.embeddable} onChange={(e) => setProjForm({ ...projForm, embeddable: e.target.checked })} />
@@ -506,12 +654,7 @@ export const AdminPanel: React.FC = () => {
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
                 <input type="checkbox" checked={projForm.featured} onChange={(e) => setProjForm({ ...projForm, featured: e.target.checked })} />
-                <span>Définir comme projet principal</span>
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
-                <input type="checkbox" checked={projForm.published} onChange={(e) => setProjForm({ ...projForm, published: e.target.checked })} />
-                <span>Publié sur le portfolio</span>
+                <span>Projet principal</span>
               </label>
 
               <div style={{ display: 'flex', gap: 8 }}>
@@ -533,38 +676,37 @@ export const AdminPanel: React.FC = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <div>
                       <strong style={{ fontSize: 15 }}>{p.title}</strong>
-                      <div style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>{p.category} • Ordre {p.display_order}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>{p.category} • {p.status}</div>
                     </div>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="icon-circle-btn" title="Projet principal" onClick={() => handleToggleProjectFlag(p, 'featured')}>
+                      <button type="button" className="icon-circle-btn" onClick={() => handleToggleProjectFlag(p, 'featured')}>
                         <Star size={14} color={p.featured ? 'var(--olive)' : 'var(--ink-subtle)'} fill={p.featured ? 'var(--olive)' : 'none'} />
                       </button>
-                      <button type="button" className="icon-circle-btn" title={p.published ? 'Dépublier' : 'Publier'} onClick={() => handleToggleProjectFlag(p, 'published')}>
-                        {p.published ? <Eye size={14} color="var(--cobalt)" /> : <EyeOff size={14} />}
+                      <button type="button" className="icon-circle-btn" onClick={() => handleToggleProjectFlag(p, 'status')}>
+                        {p.status === 'published' ? <Eye size={14} color="var(--cobalt)" /> : <EyeOff size={14} />}
                       </button>
                       <button
                         type="button"
                         className="icon-circle-btn"
-                        title="Modifier"
                         onClick={() => {
                           setEditingProjectId(p.id);
                           setProjForm({
                             title: p.title,
                             category: p.category,
                             short_description: p.short_description,
-                            skillsText: p.skills.join(', '),
-                            url: p.url,
+                            skillsText: (p.skills || []).join(', '),
+                            live_url: p.live_url,
                             embeddable: p.embeddable,
                             blocked_reason: p.blocked_reason,
                             featured: p.featured,
-                            published: p.published,
+                            status: p.status,
                             display_order: p.display_order
                           });
                         }}
                       >
                         <SettingsIcon size={14} />
                       </button>
-                      <button type="button" className="icon-circle-btn" title="Supprimer" onClick={() => handleDeleteProject(p.id)}>
+                      <button type="button" className="icon-circle-btn" onClick={() => handleDeleteProject(p.id)}>
                         <Trash2 size={14} color="#c62828" />
                       </button>
                     </div>
@@ -576,7 +718,6 @@ export const AdminPanel: React.FC = () => {
           </div>
         )}
 
-        {/* 3. ACHIEVEMENTS MANAGER */}
         {tab === 'achievements' && (
           <div className="admin-split">
             <form onSubmit={handleSaveAchievement} className="admin-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -589,31 +730,32 @@ export const AdminPanel: React.FC = () => {
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
-              <input className="admin-input" placeholder="Catégorie / sous-type (optionnel)" value={achForm.category} onChange={(e) => setAchForm({ ...achForm, category: e.target.value })} />
+              <input className="admin-input" placeholder="Catégorie (optionnelle)" value={achForm.category} onChange={(e) => setAchForm({ ...achForm, category: e.target.value })} />
               <textarea className="admin-textarea" rows={3} placeholder="Description" value={achForm.description} onChange={(e) => setAchForm({ ...achForm, description: e.target.value })} required />
               <input className="admin-input" placeholder="Résultats vérifiés (optionnel)" value={achForm.verified_results} onChange={(e) => setAchForm({ ...achForm, verified_results: e.target.value })} />
-              <input className="admin-input" placeholder="Date (optionnelle, ex: Octobre 2026)" value={achForm.date_label} onChange={(e) => setAchForm({ ...achForm, date_label: e.target.value })} />
-              <textarea className="admin-textarea" rows={2} placeholder="Liens externes (1 par ligne : Label | https://...)" value={achForm.externalLinksText} onChange={(e) => setAchForm({ ...achForm, externalLinksText: e.target.value })} />
+              <input className="admin-input" placeholder="Date (optionnelle)" value={achForm.date_label} onChange={(e) => setAchForm({ ...achForm, date_label: e.target.value })} />
+              <textarea className="admin-textarea" rows={2} placeholder="Liens externes (Label | https://...)" value={achForm.externalLinksText} onChange={(e) => setAchForm({ ...achForm, externalLinksText: e.target.value })} />
 
-              <select className="admin-select" value={achForm.status} onChange={(e) => setAchForm({ ...achForm, status: e.target.value as 'published' | 'draft' })}>
+              <select className="admin-select" value={achForm.status} onChange={(e) => setAchForm({ ...achForm, status: e.target.value as 'draft' | 'published' | 'archived' })}>
                 <option value="published">Publié</option>
                 <option value="draft">Brouillon</option>
+                <option value="archived">Archivé</option>
               </select>
 
               {media.length > 0 && (
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Associer des médias :</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Associer des médias Storage :</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 120, overflowY: 'auto' }}>
                     {media.map((m) => {
-                      const selected = achForm.media_ids.includes(m.id);
+                      const selected = achForm.media_urls.includes(m.url);
                       return (
                         <button
-                          key={m.id}
+                          key={m.url}
                           type="button"
                           onClick={() =>
                             setAchForm({
                               ...achForm,
-                              media_ids: selected ? achForm.media_ids.filter((id) => id !== m.id) : [...achForm.media_ids, m.id]
+                              media_urls: selected ? achForm.media_urls.filter((u) => u !== m.url) : [...achForm.media_urls, m.url]
                             })
                           }
                           style={{
@@ -625,7 +767,7 @@ export const AdminPanel: React.FC = () => {
                             cursor: 'pointer'
                           }}
                         >
-                          {m.original_name}
+                          {m.name}
                         </button>
                       );
                     })}
@@ -649,7 +791,7 @@ export const AdminPanel: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {achievements.length === 0 ? (
                 <div className="admin-card" style={{ color: 'var(--ink-subtle)', fontSize: 13.5 }}>
-                  Aucune réalisation enregistrée. Utilisez le formulaire pour ajouter vos études de cas, campagnes ou vidéos.
+                  Aucune réalisation enregistrée dans Supabase.
                 </div>
               ) : (
                 achievements.map((a) => (
@@ -673,8 +815,8 @@ export const AdminPanel: React.FC = () => {
                               verified_results: a.verified_results,
                               date_label: a.date_label,
                               status: a.status,
-                              media_ids: a.media_ids,
-                              externalLinksText: a.external_links.map((l) => `${l.label} | ${l.url}`).join('\n')
+                              media_urls: a.media_urls || [],
+                              externalLinksText: (a.external_links || []).map((l) => `${l.label} | ${l.url}`).join('\n')
                             });
                           }}
                         >
@@ -693,61 +835,47 @@ export const AdminPanel: React.FC = () => {
           </div>
         )}
 
-        {/* 4. MEDIA LIBRARY */}
         {tab === 'media' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div className="admin-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <select className="admin-select" style={{ width: 180 }} value={mediaCategory} onChange={(e) => setMediaCategory(e.target.value)}>
-                  <option value="general">Catégorie : Général</option>
-                  <option value="Développement web">Développement web</option>
-                  <option value="Automatisation">Automatisation</option>
-                  <option value="Publicité Facebook">Publicité Facebook</option>
-                  <option value="Création de contenu">Création de contenu</option>
-                </select>
-
-                <label className="btn-primary" style={{ height: 40, padding: '0 18px', cursor: 'pointer' }}>
-                  <Upload size={15} />
-                  <span>{uploading ? 'Envoi...' : 'Importer images / vidéos'}</span>
-                  <input type="file" multiple accept="image/*,video/*" onChange={handleMediaUpload} style={{ display: 'none' }} />
-                </label>
-              </div>
-
-              <select className="admin-select" style={{ width: 180 }} value={mediaFilter} onChange={(e) => setMediaFilter(e.target.value)}>
-                <option value="all">Tous les médias</option>
-                <option value="image">Images uniquement</option>
-                <option value="video">Vidéos uniquement</option>
+            <div className="admin-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+              <select className="admin-select" style={{ width: 210 }} value={selectedBucket} onChange={(e) => setSelectedBucket(e.target.value)}>
+                {BUCKETS.map((b) => (
+                  <option key={b} value={b}>Bucket : {b}</option>
+                ))}
               </select>
+
+              <label className="btn-primary" style={{ height: 40, padding: '0 18px', cursor: 'pointer' }}>
+                <Upload size={15} />
+                <span>{uploading ? 'Envoi...' : 'Importer vers Supabase Storage'}</span>
+                <input type="file" multiple accept="image/*,video/*" onChange={handleMediaUpload} style={{ display: 'none' }} />
+              </label>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
-              {media
-                .filter((m) => mediaFilter === 'all' || m.kind === mediaFilter)
-                .map((m) => (
-                  <div key={m.id} className="admin-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ height: 140, borderRadius: 10, overflow: 'hidden', background: '#12151c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      {m.kind === 'video' ? (
-                        <video src={m.url} controls style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      ) : (
-                        <img src={m.url} alt={m.original_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      )}
-                    </div>
-                    <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {m.original_name}
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--ink-subtle)' }}>
-                      <span>{m.category}</span>
-                      <button type="button" onClick={() => handleDeleteMedia(m.id)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#c62828' }}>
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 14 }}>
+              {media.map((m) => (
+                <div key={m.url} className="admin-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ height: 140, borderRadius: 10, overflow: 'hidden', background: '#12151c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {m.kind === 'video' ? (
+                      <video src={m.url} controls style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <img src={m.url} alt={m.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    )}
                   </div>
-                ))}
+                  <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {m.name}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--ink-subtle)' }}>
+                    <span>{m.bucket}</span>
+                    <button type="button" onClick={() => handleDeleteMedia(m)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#c62828' }}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
 
-        {/* 5. SITE SETTINGS */}
         {tab === 'settings' && settings && (
           <form onSubmit={handleSaveSettings} className="admin-card" style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
             <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
@@ -764,11 +892,11 @@ export const AdminPanel: React.FC = () => {
                 />
               </div>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 600 }}>Eyebrow / Marque</label>
+                <label style={{ fontSize: 12, fontWeight: 600 }}>Marque</label>
                 <input
                   className="admin-input"
-                  value={settings.profile.eyebrow}
-                  onChange={(e) => setSettings({ ...settings, profile: { ...settings.profile, eyebrow: e.target.value } })}
+                  value={settings.profile.brandName}
+                  onChange={(e) => setSettings({ ...settings, profile: { ...settings.profile, brandName: e.target.value } })}
                 />
               </div>
             </div>
@@ -814,7 +942,7 @@ export const AdminPanel: React.FC = () => {
 
             <button type="submit" className="btn-primary" style={{ alignSelf: 'flex-start' }}>
               <Save size={16} />
-              <span>Enregistrer les modifications</span>
+              <span>Enregistrer dans Supabase</span>
             </button>
           </form>
         )}

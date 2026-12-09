@@ -344,7 +344,7 @@ export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }
             {activeScene === 'achievements' && (
               <SceneAchievements
                 achievements={achievements}
-                onInspectAchievement={(item) => trackEvent('achievement_view', String(item.id))}
+                onInspectAchievement={(item) => trackEvent('achievement_unlocked', String(item.id))}
                 onGoToProjects={() => navigateToScene('projects')}
                 whatsappUrl={settings.profile.whatsappUrl}
                 onWhatsAppClick={handleWhatsAppClick}
