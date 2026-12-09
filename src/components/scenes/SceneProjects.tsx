@@ -62,7 +62,7 @@ export const SceneProjects: React.FC<SceneProjectsProps> = ({
             </h2>
           </div>
 
-          <div className="project-tabs" role="tablist" aria-label="Projets sélectionnés">
+          <div className="project-tabs" role="tablist" aria-label="Projets sélectionnés" data-no-scene-swipe="true">
             {projects.map((proj) => {
               const isActive = proj.slug === activeProject.slug;
               return (

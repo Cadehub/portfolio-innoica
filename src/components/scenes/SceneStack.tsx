@@ -72,7 +72,7 @@ export const SceneStack: React.FC<SceneStackProps> = ({ stack, projects, onOpenP
           </h2>
         </div>
 
-        <div className="stack-cat-tabs" role="tablist" aria-label="Catégories de stack">
+        <div className="stack-cat-tabs" role="tablist" aria-label="Catégories de stack" data-no-scene-swipe="true">
           {CATEGORIES.map((cat) => {
             const isActive = cat.id === activeCategory;
             const count = stack.filter((t) => t.category === cat.id).length;

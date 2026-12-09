@@ -53,7 +53,7 @@ export const SceneAchievements: React.FC<SceneAchievementsProps> = ({
         </div>
 
         {availableSectors.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} data-no-scene-swipe="true">
             {availableSectors.map((sector) => {
               const active = selectedSector === sector;
               return (

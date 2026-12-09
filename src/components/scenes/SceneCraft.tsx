@@ -49,7 +49,7 @@ export const SceneCraft: React.FC<SceneCraftProps> = ({
           </h2>
         </div>
 
-        <div className="craft-index-list" role="tablist" aria-label="Domaines d'activité">
+        <div className="craft-index-list" role="tablist" aria-label="Domaines d'activité" data-no-scene-swipe="true">
           {domains.map((domain) => {
             const isActive = domain.id === activeDomain.id;
             return (

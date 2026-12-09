@@ -138,8 +138,18 @@ export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeIndex, mapOpen, navigateToScene, scenesMeta]);
 
+  const isInsideInteractiveScroll = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(
+      target.closest(
+        '[data-no-scene-swipe="true"], [role="tablist"], .craft-detail-panel, .stack-detail-card, .achievements-scroll-area, .preview-stage'
+      )
+    );
+  };
+
   const handleWheel = (e: React.WheelEvent) => {
     if (mapOpen) return;
+    if (isInsideInteractiveScroll(e.target)) return;
     const now = Date.now();
     if (now - wheelLockRef.current < 680) return;
     if (Math.abs(e.deltaY) < 22 && Math.abs(e.deltaX) < 22) return;
@@ -155,18 +165,26 @@ export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
+    if (isInsideInteractiveScroll(e.target)) {
+      touchStartRef.current = null;
+      return;
+    }
     const t = e.touches[0];
     touchStartRef.current = { x: t.clientX, y: t.clientY };
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (!touchStartRef.current || mapOpen) return;
+    if (isInsideInteractiveScroll(e.target)) {
+      touchStartRef.current = null;
+      return;
+    }
     const t = e.changedTouches[0];
     const dx = t.clientX - touchStartRef.current.x;
     const dy = t.clientY - touchStartRef.current.y;
     touchStartRef.current = null;
 
-    if (Math.abs(dx) < 48 && Math.abs(dy) < 48) return;
+    if (Math.abs(dx) < 56 && Math.abs(dy) < 56) return;
     const primaryDelta = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
     if (primaryDelta < 0 && activeIndex < scenesMeta.length - 1) {
       navigateToScene(scenesMeta[activeIndex + 1].id);
