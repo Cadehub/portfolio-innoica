@@ -14,12 +14,13 @@ import {
   Star,
   Trash2,
   Upload,
-  ArrowLeft
+  ArrowLeft,
+  Layers
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { AnalyticsSummary, SiteSettings } from '../types';
+import type { AnalyticsSummary, SiteSettings, StackCategory, StackTechnology } from '../types';
 
-type AdminTab = 'dashboard' | 'projects' | 'achievements' | 'media' | 'settings';
+type AdminTab = 'dashboard' | 'projects' | 'stack' | 'achievements' | 'media' | 'settings';
 
 interface SbProject {
   id: string;
@@ -66,9 +67,17 @@ const SECTORS = [
 
 const BUCKETS = [
   'project-media',
+  'stack-media',
   'achievements-media',
   'journal-media',
   'experiments-media'
+];
+
+const STACK_CATEGORIES: StackCategory[] = [
+  'DEVELOPMENT',
+  'AUTOMATION & AI',
+  'MARKETING & ADVERTISING',
+  'CREATIVE & CONTENT'
 ];
 
 export const AdminPanel: React.FC = () => {
@@ -81,6 +90,7 @@ export const AdminPanel: React.FC = () => {
   const [tab, setTab] = useState<AdminTab>('dashboard');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [projects, setProjects] = useState<SbProject[]>([]);
+  const [stackItems, setStackItems] = useState<StackTechnology[]>([]);
   const [achievements, setAchievements] = useState<SbAchievement[]>([]);
   const [media, setMedia] = useState<SbStorageFile[]>([]);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -119,14 +129,28 @@ export const AdminPanel: React.FC = () => {
   const [selectedBucket, setSelectedBucket] = useState('project-media');
   const [uploading, setUploading] = useState(false);
 
+  // Stack form
+  const [editingStackId, setEditingStackId] = useState<string | null>(null);
+  const [stackUploadingLogo, setStackUploadingLogo] = useState(false);
+  const [stackForm, setStackForm] = useState({
+    name: '',
+    category: 'DEVELOPMENT' as StackCategory,
+    description: '',
+    logo_url: '',
+    project_slugs: [] as string[],
+    display_order: 1,
+    status: 'published' as 'draft' | 'published' | 'archived'
+  });
+
   const notify = (msg: string) => {
     setStatusMsg(msg);
     window.setTimeout(() => setStatusMsg(''), 3200);
   };
 
   const loadAllAdminData = useCallback(async () => {
-    const [projRes, achRes, setRes, sessRes, evRes] = await Promise.all([
+    const [projRes, stackRes, achRes, setRes, sessRes, evRes] = await Promise.all([
       supabase.from('projects').select('*').order('display_order', { ascending: true }),
+      supabase.from('stack_technologies').select('*').order('category', { ascending: true }).order('display_order', { ascending: true }),
       supabase.from('achievements').select('*').eq('kind', 'work').order('display_order', { ascending: true }),
       supabase.from('site_settings').select('key, value'),
       supabase.from('visitor_sessions').select('session_id, visitor_id, source, started_at').order('started_at', { ascending: false }).limit(2000),
@@ -134,6 +158,7 @@ export const AdminPanel: React.FC = () => {
     ]);
 
     if (projRes.data) setProjects(projRes.data as SbProject[]);
+    if (stackRes.data) setStackItems(stackRes.data as StackTechnology[]);
     if (achRes.data) setAchievements(achRes.data as SbAchievement[]);
 
     if (setRes.data) {
@@ -332,6 +357,73 @@ export const AdminPanel: React.FC = () => {
     loadAllAdminData();
   };
 
+  // Stack CRUD
+  const resetStackForm = () => {
+    setEditingStackId(null);
+    setStackForm({
+      name: '',
+      category: 'DEVELOPMENT',
+      description: '',
+      logo_url: '',
+      project_slugs: [],
+      display_order: stackItems.length + 1,
+      status: 'published'
+    });
+  };
+
+  const handleStackLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStackUploadingLogo(true);
+    try {
+      const cleanName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const { error } = await supabase.storage.from('stack-media').upload(cleanName, file, { upsert: false });
+      if (!error) {
+        const { data } = supabase.storage.from('stack-media').getPublicUrl(cleanName);
+        setStackForm((prev) => ({ ...prev, logo_url: data.publicUrl }));
+        notify('Logo importé dans stack-media.');
+      }
+    } finally {
+      setStackUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveStack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      name: stackForm.name.trim(),
+      category: stackForm.category,
+      description: stackForm.description.trim(),
+      logo_url: stackForm.logo_url.trim(),
+      project_slugs: stackForm.project_slugs,
+      display_order: Number(stackForm.display_order) || 0,
+      status: stackForm.status
+    };
+
+    if (editingStackId) {
+      await supabase.from('stack_technologies').update(payload).eq('id', editingStackId);
+      notify('Technologie mise à jour.');
+    } else {
+      await supabase.from('stack_technologies').insert(payload);
+      notify('Technologie ajoutée.');
+    }
+    resetStackForm();
+    loadAllAdminData();
+  };
+
+  const handleToggleStackStatus = async (item: StackTechnology) => {
+    const nextStatus = item.status === 'published' ? 'draft' : 'published';
+    await supabase.from('stack_technologies').update({ status: nextStatus }).eq('id', item.id);
+    loadAllAdminData();
+  };
+
+  const handleDeleteStack = async (id: string) => {
+    await supabase.from('stack_technologies').delete().eq('id', id);
+    notify('Technologie supprimée.');
+    loadAllAdminData();
+  };
+
   // Achievements CRUD
   const resetAchForm = () => {
     setEditingAchId(null);
@@ -512,6 +604,7 @@ export const AdminPanel: React.FC = () => {
         {[
           { id: 'dashboard' as AdminTab, label: 'Dashboard Analytics', icon: <BarChart3 size={15} /> },
           { id: 'projects' as AdminTab, label: 'Projets', icon: <FolderKanban size={15} /> },
+          { id: 'stack' as AdminTab, label: 'My Stack', icon: <Layers size={15} /> },
           { id: 'achievements' as AdminTab, label: 'Réalisations', icon: <Briefcase size={15} /> },
           { id: 'media' as AdminTab, label: 'Médiathèque', icon: <ImageIcon size={15} /> },
           { id: 'settings' as AdminTab, label: 'Contenu du site', icon: <SettingsIcon size={15} /> }
@@ -712,6 +805,136 @@ export const AdminPanel: React.FC = () => {
                     </div>
                   </div>
                   <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>{p.short_description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'stack' && (
+          <div className="admin-split">
+            <form onSubmit={handleSaveStack} className="admin-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.1rem' }}>
+                {editingStackId ? 'Modifier la technologie' : 'Ajouter une technologie'}
+              </h2>
+              <input className="admin-input" placeholder="Nom (ex: React, n8n, Meta Ads)" value={stackForm.name} onChange={(e) => setStackForm({ ...stackForm, name: e.target.value })} required />
+              <select className="admin-select" value={stackForm.category} onChange={(e) => setStackForm({ ...stackForm, category: e.target.value as StackCategory })}>
+                {STACK_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <textarea className="admin-textarea" rows={3} placeholder="Description courte de votre usage" value={stackForm.description} onChange={(e) => setStackForm({ ...stackForm, description: e.target.value })} />
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+                <label className="btn-secondary" style={{ minHeight: 38, padding: '0 14px', fontSize: 12.5, cursor: 'pointer' }}>
+                  <Upload size={14} />
+                  <span>{stackUploadingLogo ? 'Envoi...' : 'Importer un logo'}</span>
+                  <input type="file" accept="image/*" onChange={handleStackLogoUpload} style={{ display: 'none' }} />
+                </label>
+                {stackForm.logo_url && (
+                  <img src={stackForm.logo_url} alt="Logo" style={{ height: 32, width: 32, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--hairline)' }} />
+                )}
+              </div>
+
+              <input className="admin-input" placeholder="Ou URL du logo (optionnel)" value={stackForm.logo_url} onChange={(e) => setStackForm({ ...stackForm, logo_url: e.target.value })} />
+              <input className="admin-input" type="number" placeholder="Ordre d'affichage" value={stackForm.display_order} onChange={(e) => setStackForm({ ...stackForm, display_order: Number(e.target.value) })} />
+
+              <select className="admin-select" value={stackForm.status} onChange={(e) => setStackForm({ ...stackForm, status: e.target.value as 'draft' | 'published' | 'archived' })}>
+                <option value="published">Publié</option>
+                <option value="draft">Masqué (brouillon)</option>
+                <option value="archived">Archivé</option>
+              </select>
+
+              {projects.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Projets associés :</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {projects.map((proj) => {
+                      const selected = stackForm.project_slugs.includes(proj.slug);
+                      return (
+                        <button
+                          key={proj.slug}
+                          type="button"
+                          onClick={() =>
+                            setStackForm({
+                              ...stackForm,
+                              project_slugs: selected
+                                ? stackForm.project_slugs.filter((s) => s !== proj.slug)
+                                : [...stackForm.project_slugs, proj.slug]
+                            })
+                          }
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 999,
+                            border: selected ? '1px solid var(--cobalt)' : '1px solid var(--hairline-strong)',
+                            background: selected ? 'var(--periwinkle-soft)' : '#fff',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {proj.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="submit" className="btn-primary" style={{ flex: 1 }}>
+                  <Plus size={16} />
+                  <span>{editingStackId ? 'Enregistrer' : 'Ajouter'}</span>
+                </button>
+                {editingStackId && (
+                  <button type="button" className="btn-secondary" onClick={resetStackForm}>
+                    Annuler
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {stackItems.map((item) => (
+                <div key={item.id} className="admin-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      {item.logo_url && (
+                        <img src={item.logo_url} alt={item.name} style={{ width: 28, height: 28, objectFit: 'contain', borderRadius: 6 }} />
+                      )}
+                      <div>
+                        <strong style={{ fontSize: 15 }}>{item.name}</strong>
+                        <div style={{ fontSize: 11.5, color: 'var(--cobalt)' }}>{item.category} • {item.status} • Ordre {item.display_order}</div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className="icon-circle-btn" onClick={() => handleToggleStackStatus(item)}>
+                        {item.status === 'published' ? <Eye size={14} color="var(--cobalt)" /> : <EyeOff size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-circle-btn"
+                        onClick={() => {
+                          setEditingStackId(item.id);
+                          setStackForm({
+                            name: item.name,
+                            category: item.category,
+                            description: item.description,
+                            logo_url: item.logo_url,
+                            project_slugs: item.project_slugs || [],
+                            display_order: item.display_order,
+                            status: item.status
+                          });
+                        }}
+                      >
+                        <SettingsIcon size={14} />
+                      </button>
+                      <button type="button" className="icon-circle-btn" onClick={() => handleDeleteStack(item.id)}>
+                        <Trash2 size={14} color="#c62828" />
+                      </button>
+                    </div>
+                  </div>
+                  {item.description && <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>{item.description}</p>}
                 </div>
               ))}
             </div>

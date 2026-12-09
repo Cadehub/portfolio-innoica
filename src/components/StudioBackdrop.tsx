@@ -17,6 +17,10 @@ const ORB_TRANSFORMS: Record<SceneId, { periwinkle: string; blush: string }> = {
     periwinkle: 'translate3d(-14vw, -6vh, 0) scale(0.9)',
     blush: 'translate3d(58vw, 46vh, 0) scale(1.1)'
   },
+  stack: {
+    periwinkle: 'translate3d(18vw, -10vh, 0) scale(0.96)',
+    blush: 'translate3d(-10vw, 24vh, 0) scale(1.04)'
+  },
   projects: {
     periwinkle: 'translate3d(42vw, -12vh, 0) scale(0.82)',
     blush: 'translate3d(-6vw, 38vh, 0) scale(0.95)'

@@ -1,4 +1,21 @@
-export type SceneId = 'intro' | 'craft' | 'projects' | 'achievements' | 'contact';
+export type SceneId = 'intro' | 'craft' | 'stack' | 'projects' | 'achievements' | 'contact';
+
+export type StackCategory =
+  | 'DEVELOPMENT'
+  | 'AUTOMATION & AI'
+  | 'MARKETING & ADVERTISING'
+  | 'CREATIVE & CONTENT';
+
+export interface StackTechnology {
+  id: string;
+  name: string;
+  category: StackCategory;
+  description: string;
+  logo_url: string;
+  project_slugs: string[];
+  display_order: number;
+  status: 'draft' | 'published' | 'archived';
+}
 
 export interface MediaItem {
   id: number;
@@ -99,4 +116,5 @@ export interface PortfolioBootstrap {
   settings: SiteSettings;
   projects: Project[];
   achievements: AchievementItem[];
+  stack: StackTechnology[];
 }

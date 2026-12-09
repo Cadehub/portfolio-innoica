@@ -5,6 +5,7 @@ import type { PortfolioBootstrap, SceneId } from '../types';
 import { StudioBackdrop } from '../components/StudioBackdrop';
 import { SceneIntro } from '../components/scenes/SceneIntro';
 import { SceneCraft } from '../components/scenes/SceneCraft';
+import { SceneStack } from '../components/scenes/SceneStack';
 import { SceneProjects } from '../components/scenes/SceneProjects';
 import { SceneAchievements } from '../components/scenes/SceneAchievements';
 import { SceneContact } from '../components/scenes/SceneContact';
@@ -25,15 +26,16 @@ interface PortfolioExperienceProps {
 
 export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }) => {
   const prefersReducedMotion = useReducedMotion();
-  const { settings, projects, achievements } = data;
+  const { settings, projects, achievements, stack } = data;
 
   const scenesMeta = useMemo(
     () => [
       { id: 'intro' as SceneId, number: '01', title: settings.scenes.scene01Title || 'Introduction', subtitle: 'Identité & Vision' },
       { id: 'craft' as SceneId, number: '02', title: settings.scenes.scene02Title || 'Savoir-Faire', subtitle: '4 Domaines clés' },
-      { id: 'projects' as SceneId, number: '03', title: settings.scenes.scene03Title || 'Projets', subtitle: 'Previews en direct' },
-      { id: 'achievements' as SceneId, number: '04', title: settings.scenes.scene04Title || 'Réalisations', subtitle: 'Cas & Preuves' },
-      { id: 'contact' as SceneId, number: '05', title: settings.scenes.scene05Title || 'Contact', subtitle: 'WhatsApp direct' }
+      { id: 'stack' as SceneId, number: '03', title: 'My Stack', subtitle: 'Écosystème & Outils' },
+      { id: 'projects' as SceneId, number: '04', title: settings.scenes.scene03Title || 'Projets', subtitle: 'Previews en direct' },
+      { id: 'achievements' as SceneId, number: '05', title: settings.scenes.scene04Title || 'Réalisations', subtitle: 'Cas & Preuves' },
+      { id: 'contact' as SceneId, number: '06', title: settings.scenes.scene05Title || 'Contact', subtitle: 'WhatsApp direct' }
     ],
     [settings.scenes]
   );
@@ -127,7 +129,7 @@ export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }
         if (activeIndex > 0) {
           navigateToScene(scenesMeta[activeIndex - 1].id);
         }
-      } else if (['1', '2', '3', '4', '5'].includes(e.key)) {
+      } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
         const idx = Number(e.key) - 1;
         if (scenesMeta[idx]) navigateToScene(scenesMeta[idx].id);
       }
@@ -326,6 +328,18 @@ export const PortfolioExperience: React.FC<PortfolioExperienceProps> = ({ data }
                 onGoToProjects={() => navigateToScene('projects')}
                 onWhatsAppClick={handleWhatsAppClick}
                 whatsappUrl={settings.profile.whatsappUrl}
+              />
+            )}
+
+            {activeScene === 'stack' && (
+              <SceneStack
+                stack={stack}
+                projects={projects}
+                onOpenProject={(slug) => {
+                  setActiveProjectSlug(slug);
+                  navigateToScene('projects');
+                  handleProjectInteract(slug);
+                }}
               />
             )}
 

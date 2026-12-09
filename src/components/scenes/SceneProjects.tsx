@@ -49,7 +49,7 @@ export const SceneProjects: React.FC<SceneProjectsProps> = ({
       <div className="projects-sidebar">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flexShrink: 0, minWidth: 0 }}>
           <div>
-            <span className="eyebrow">03 / PROJETS SÉLECTIONNÉS</span>
+            <span className="eyebrow">04 / PROJETS SÉLECTIONNÉS</span>
             <h2
               style={{
                 margin: '6px 0 0',

@@ -42,7 +42,7 @@ export const SceneContact: React.FC<SceneContactProps> = ({
         animate={{ opacity: 1, y: 0 }}
         className="eyebrow"
       >
-        05 / PASSER À L’ACTION
+        06 / PASSER À L’ACTION
       </motion.span>
 
       <motion.h2

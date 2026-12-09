@@ -39,7 +39,7 @@ export const SceneAchievements: React.FC<SceneAchievementsProps> = ({
     <div className="achievements-shell">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
         <div>
-          <span className="eyebrow">04 / EXPÉRIENCE & RÉALISATIONS</span>
+          <span className="eyebrow">05 / EXPÉRIENCE & RÉALISATIONS</span>
           <h2
             style={{
               margin: '6px 0 0',

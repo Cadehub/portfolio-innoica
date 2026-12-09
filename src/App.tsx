@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { PortfolioBootstrap, Project, AchievementItem, SiteSettings } from './types';
+import type { PortfolioBootstrap, Project, AchievementItem, SiteSettings, StackTechnology } from './types';
 import { PortfolioExperience } from './pages/PortfolioExperience';
 import { AdminPanel } from './pages/AdminPanel';
 import { supabase } from './lib/supabase';
@@ -13,10 +13,15 @@ export const App: React.FC = () => {
     if (isAdminRoute) return;
 
     async function loadFromSupabase() {
-      const [settingsRes, servicesRes, projectsRes, achievementsRes] = await Promise.all([
+      const [settingsRes, servicesRes, stackRes, projectsRes, achievementsRes] = await Promise.all([
         supabase.from('site_settings').select('key, value'),
         supabase
           .from('services')
+          .select('*')
+          .eq('status', 'published')
+          .order('display_order', { ascending: true }),
+        supabase
+          .from('stack_technologies')
           .select('*')
           .eq('status', 'published')
           .order('display_order', { ascending: true }),
@@ -54,6 +59,17 @@ export const App: React.FC = () => {
           highlights: Array.isArray(s.highlights) ? s.highlights : []
         }))
       };
+
+      const stack: StackTechnology[] = (stackRes.data || []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        category: t.category,
+        description: t.description || '',
+        logo_url: t.logo_url || '',
+        project_slugs: Array.isArray(t.project_slugs) ? t.project_slugs : [],
+        display_order: t.display_order || 0,
+        status: t.status
+      }));
 
       const projects: Project[] = (projectsRes.data || []).map((p, idx) => ({
         id: idx + 1,
@@ -98,7 +114,7 @@ export const App: React.FC = () => {
         display_order: a.display_order
       }));
 
-      setBootstrap({ settings, projects, achievements });
+      setBootstrap({ settings, projects, achievements, stack });
     }
 
     loadFromSupabase().catch((err) => setError(err.message || 'Impossible de charger le portfolio.'));
