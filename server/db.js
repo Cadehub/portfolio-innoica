@@ -157,7 +157,7 @@ function seedInitialData() {
         fullName: 'BITECK DE BONG ETHAN CADE',
         brandName: 'INNOICA',
         eyebrow: 'INNOICA • STUDIO DIGITAL',
-        tagline: 'Je transforme les idées en expériences digitales qui attirent, convertissent et font avancer les activités.',
+        tagline: 'We Turn Complexity Into Simplicity',
         primaryCtaLabel: 'Explorer mes réalisations',
         secondaryCtaLabel: 'Discuter sur WhatsApp',
         closingHeadline: 'Vous avez un projet en tête ? Construisons quelque chose qui fait la différence.',
